@@ -384,7 +384,11 @@ function saveState() {
 const uid = () => Math.random().toString(36).slice(2, 10);
 const fmt = (n) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtShort = (n) => (n < 0 ? "-" : "") + "$" + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 });
-const dateISO = (d) => new Date(d).toISOString().slice(0, 10);
+const TZ = "Europe/Berlin"; // Anchors all "today" math to Berlin time so date rolls correctly while traveling.
+function dateISO(d) {
+  // Format any Date as YYYY-MM-DD in Berlin time. 'sv-SE' locale uses YYYY-MM-DD.
+  return new Date(d).toLocaleDateString("sv-SE", { timeZone: TZ });
+}
 const today = () => dateISO(new Date());
 function monthKey(d) { const x = new Date(d); return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0"); }
 function currentMonth() { return monthKey(new Date()); }
@@ -430,6 +434,41 @@ function categorize(desc) {
   return null;
 }
 function escapeHTML(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+// Select all text on focus so the user replaces it by typing instead of having to delete first.
+// Skip checkboxes, file inputs, and inputs flagged with data-no-select.
+document.addEventListener("focus", (e) => {
+  const t = e.target;
+  if (!t.matches) return;
+  if (t.matches('input[type=text], input[type=number], input[type=date], textarea')) {
+    if (t.dataset.noSelect !== undefined) return;
+    // setTimeout works around Safari quirk where select() in focus is ignored
+    setTimeout(() => { try { t.select(); } catch (_) {} }, 0);
+  }
+}, true);
+
+/* ----- Month selector (used by Dashboard, Transactions, Budget) ----- */
+let viewMonth = ""; // YYYY-MM, "" = current
+function effectiveMonth() { return viewMonth || currentMonth(); }
+function monthOptions(extraIncludeCurrent = true) {
+  // Build a list of months from April 2026 up through the current month + 1 ahead.
+  const start = new Date(2026, 3, 1); // April 2026
+  const now = new Date(); const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const out = [];
+  const cur = new Date(start);
+  while (cur <= end) {
+    const k = cur.getFullYear() + "-" + String(cur.getMonth() + 1).padStart(2, "0");
+    const label = cur.toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: TZ });
+    out.push({ key: k, label });
+    cur.setMonth(cur.getMonth() + 1);
+  }
+  return out.reverse(); // newest first
+}
+function monthPicker(id = "month_picker") {
+  const opts = monthOptions();
+  const eff = effectiveMonth();
+  return `<select id="${id}" style="width:auto;font-size:13px;">${opts.map(o => `<option value="${o.key}" ${o.key === eff ? "selected" : ""}>${o.label}</option>`).join("")}</select>`;
+}
 
 /* ----- Router ----- */
 const ROUTES = [
@@ -478,20 +517,28 @@ function renderOnboarding() {
       <hr/>
       <div class="grid cols-2">
         <div><label>Monthly take-home pay (after taxes)</label>
-          <input id="ob_income" type="number" min="0" step="50" placeholder="e.g. 4500" /></div>
+          <input id="ob_income" type="number" inputmode="decimal" min="0" step="50" placeholder="e.g. 4500" /></div>
         <div><label>Payday — day of month</label>
-          <input id="ob_payday" type="number" min="1" max="28" value="15" /></div>
+          <input id="ob_payday" type="number" min="1" max="28" placeholder="15" /></div>
         <div><label>Personal-training budget / mo</label>
-          <input id="ob_train" type="number" min="0" step="10" placeholder="e.g. 200" /></div>
+          <input id="ob_train" type="number" inputmode="decimal" min="0" step="10" placeholder="e.g. 200" /></div>
         <div><label>Eating-plan budget / mo</label>
-          <input id="ob_food" type="number" min="0" step="10" placeholder="e.g. 300" /></div>
+          <input id="ob_food" type="number" inputmode="decimal" min="0" step="10" placeholder="e.g. 300" /></div>
         <div><label>Payoff strategy</label>
           <select id="ob_strat"><option value="avalanche">Avalanche (highest interest first)</option><option value="snowball">Snowball (smallest balance first)</option></select></div>
         <div><label>Extra toward debt each month</label>
-          <input id="ob_extra" type="number" min="0" step="25" placeholder="above minimums" /></div>
+          <input id="ob_extra" type="number" inputmode="decimal" min="0" step="25" placeholder="above minimums" /></div>
       </div>
       <hr/>
       <h3>Your debts (you can add more later)</h3>
+      <div id="ob_debt_headers" class="row wrap" style="gap:6px;margin-bottom:4px;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;">
+        <div style="flex:1;min-width:140px;">Name</div>
+        <div style="width:auto;min-width:120px;">Type</div>
+        <div style="width:110px;">Balance</div>
+        <div style="width:80px;">APR %</div>
+        <div style="width:90px;">Min / mo</div>
+        <div style="width:32px;"></div>
+      </div>
       <div id="ob_debts"></div>
       <button class="ghost" id="ob_add_debt">+ Add another debt</button>
       <hr/>
@@ -518,9 +565,9 @@ function renderOnboarding() {
         <option value="personal" ${d.type==="personal"?"selected":""}>Personal loan</option>
         <option value="other" ${d.type==="other"?"selected":""}>Other</option>
       </select>
-      <input data-f="balance" type="number" step="1" value="${d.balance}" style="width:110px;" placeholder="Balance" />
-      <input data-f="apr" type="number" step="0.01" value="${d.apr}" style="width:80px;" placeholder="APR %" />
-      <input data-f="min_payment" type="number" step="1" value="${d.min_payment}" style="width:90px;" placeholder="Min/mo" />
+      <input data-f="balance" type="number" inputmode="decimal" step="0.01" value="${d.balance || ""}" style="width:110px;" placeholder="Balance" />
+      <input data-f="apr" type="number" inputmode="decimal" step="0.01" value="${d.apr || ""}" style="width:80px;" placeholder="APR %" />
+      <input data-f="min_payment" type="number" inputmode="decimal" step="0.01" value="${d.min_payment || ""}" style="width:90px;" placeholder="Min/mo" />
       <button class="ghost" data-del="${i}">×</button>
     </div>`;
   }
@@ -556,7 +603,7 @@ function renderOnboarding() {
    Dashboard
    ============================================================ */
 function renderDashboard(root) {
-  const month = currentMonth();
+  const month = effectiveMonth();
   const monthTxns = state.transactions.filter(t => monthKey(t.date) === month && !t.hidden);
   const spent = monthTxns.filter(t => t.amount < 0).reduce((s, t) => s + -t.amount, 0);
   const incomeIn = monthTxns.filter(t => t.amount > 0 && t.category === "income").reduce((s, t) => s + t.amount, 0);
@@ -571,8 +618,15 @@ function renderDashboard(root) {
   const uncategorized = state.transactions.filter(t => !t.category && !t.hidden).length;
 
   root.innerHTML = `
+    <div class="row between" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+      <h1 style="margin:0;">Dashboard</h1>
+      <div class="row" style="gap:6px;align-items:center;">
+        <span class="muted" style="font-size:12px;">Viewing:</span>
+        ${monthPicker("dash_month")}
+      </div>
+    </div>
     <div class="grid cols-4">
-      <div class="card stat"><div class="label">This month spend</div><div class="value">${fmtShort(spent)}</div><div class="sub">${monthTxns.filter(t=>t.amount<0).length} transactions</div></div>
+      <div class="card stat"><div class="label">${month === currentMonth() ? "This month spend" : month + " spend"}</div><div class="value">${fmtShort(spent)}</div><div class="sub">${monthTxns.filter(t=>t.amount<0).length} transactions</div></div>
       <div class="card stat ${net < 0 ? "bad" : "good"}"><div class="label">Net (income − spend)</div><div class="value">${fmtShort(net)}</div><div class="sub">income ${fmtShort(income)}</div></div>
       <div class="card stat bad"><div class="label">Total debt</div><div class="value">${fmtShort(debtTotal)}</div><div class="sub">${fmtShort(minDebtPay)}/mo minimums</div></div>
       <div class="card stat ${billsThisWeek.length ? "warn" : ""}"><div class="label">Due this week</div><div class="value">${fmtShort(billsTotalWeek)}</div><div class="sub">${billsThisWeek.length} bill${billsThisWeek.length===1?"":"s"}</div></div>
@@ -623,10 +677,12 @@ function renderDashboard(root) {
   `;
   wireDashboardButtons();
 }
-// Wire backup-banner button after each dashboard render (called inline below)
+// Wire backup-banner button + month picker after each dashboard render
 function wireDashboardButtons() {
   const b = document.getElementById("banner_backup");
   if (b) b.onclick = () => triggerBackup().then(render);
+  const mp = document.getElementById("dash_month");
+  if (mp) mp.onchange = () => { viewMonth = mp.value === currentMonth() ? "" : mp.value; render(); };
 }
 function topCategoriesThisMonth(txns) {
   const totals = {};
@@ -760,6 +816,35 @@ function pickRuleKeyword(desc) {
   return tokens.sort((a, b) => b.length - a.length)[0].toLowerCase();
 }
 
+function addAccountDialog() {
+  const dlg = document.createElement("dialog");
+  dlg.innerHTML = `
+    <h2>Add account</h2>
+    <div class="grid cols-2" style="gap:10px;">
+      <div style="grid-column:1/-1;"><label>Account name</label><input id="acc_name" placeholder="e.g. NF Active Duty Checking" /></div>
+      <div><label>Type</label><select id="acc_type">
+        <option value="checking">Checking</option>
+        <option value="savings">Savings</option>
+        <option value="bank">Bank</option>
+        <option value="credit">Credit card</option>
+      </select></div>
+    </div>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px;">
+      <button id="acc_cancel" class="ghost">Cancel</button>
+      <button id="acc_save" class="primary">Add</button>
+    </div>`;
+  document.body.appendChild(dlg); dlg.showModal();
+  setTimeout(() => dlg.querySelector("#acc_name").focus(), 0);
+  dlg.querySelector("#acc_cancel").onclick = () => dlg.close();
+  dlg.querySelector("#acc_save").onclick = () => {
+    const name = dlg.querySelector("#acc_name").value.trim();
+    if (!name) return toast("Name the account first.");
+    state.accounts.push({ id: uid(), name, type: dlg.querySelector("#acc_type").value });
+    saveState(); dlg.close(); render();
+  };
+  dlg.addEventListener("close", () => dlg.remove());
+}
+
 function addManualTxn() {
   const dlg = document.createElement("dialog");
   dlg.innerHTML = `
@@ -801,10 +886,21 @@ function renderImport(root) {
       <h2>Import CSV</h2>
       <p class="muted" style="margin:0 0 12px;">Drop a CSV exported from your bank or credit card. The importer auto-detects columns and remembers per-account.</p>
       <div class="drop" id="drop">
-        <input type="file" id="file" accept=".csv,text/csv" style="display:none;" />
-        <div style="font-size:18px;color:var(--text-h);margin-bottom:4px;">Drop CSV here or click to choose</div>
-        <div class="muted" style="font-size:13px;">Works with Chase, BoA, Wells Fargo, Capital One, Discover, Amex, credit unions, etc.</div>
+        <input type="file" id="file" accept=".csv,text/csv,application/pdf,.pdf" style="display:none;" />
+        <div style="font-size:18px;color:var(--text-h);margin-bottom:4px;">Drop CSV here or tap to choose</div>
+        <div class="muted" style="font-size:13px;">Works with Chase, BoA, Wells Fargo, Capital One, Discover, Amex, Navy Federal, Service CU, etc.</div>
       </div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <h3>On iPhone? Here's how to get CSVs from your phone</h3>
+      <p class="muted" style="font-size:13px;margin:0 0 8px;">Your statement PDFs are not directly importable — the data inside a PDF isn't structured the way CSV is. Both Navy Federal and Service CU let you export CSV from inside their apps; you just have to dig:</p>
+      <ul style="font-size:13px;color:var(--text-h);margin:6px 0;padding-left:20px;">
+        <li><strong>Navy Federal mobile app</strong>: open the account → tap the <strong>filter / search icon</strong> at the top of transactions → look for "Export" or "Download." If you can't find it there, open <a href="https://navyfederal.org" target="_blank">navyfederal.org</a> in Safari, sign in, account → Statements → Export.</li>
+        <li><strong>Service Credit Union</strong>: open the account in the app → Transactions tab → there's a download icon. If not, use <a href="https://online.servicecu.org" target="_blank">online.servicecu.org</a> in Safari.</li>
+        <li><strong>Once you have the CSV</strong>: tap the share button → "Save to Files" → save it. Then come back here, tap the upload box above, and pick the file from the Files app.</li>
+      </ul>
+      <p class="muted" style="font-size:12px;margin:8px 0 0;"><strong>Why not PDF?</strong> PDFs are designed for printing, not for data. Some banks bury transaction tables in image-like layouts. Even when the text is extractable, the categories you'd care about (date, description, amount) are scattered and unreliable across statements. CSV is one clean download with proper columns.</p>
     </div>
     <div id="import_stage"></div>`;
   const drop = root.querySelector("#drop");
@@ -816,6 +912,14 @@ function renderImport(root) {
   file.onchange = () => { if (file.files[0]) readCSV(file.files[0]); };
 }
 function readCSV(f) {
+  if (f.type === "application/pdf" || (f.name || "").toLowerCase().endsWith(".pdf")) {
+    document.querySelector("#import_stage").innerHTML = `
+      <div class="card" style="margin-top:14px;background:var(--warn-bg);border-color:rgba(251,191,36,0.3);">
+        <strong style="color:var(--text-h);">That was a PDF — I can't parse PDFs reliably.</strong>
+        <p class="muted" style="font-size:13px;margin:6px 0 0;">Follow the steps above to get a CSV instead. If you can only get PDFs, you can still add transactions manually on the Transactions tab.</p>
+      </div>`;
+    return;
+  }
   const reader = new FileReader();
   reader.onload = () => stageImport(parseCSV(reader.result), f.name);
   reader.readAsText(f);
@@ -998,18 +1102,23 @@ function parseDate(s) {
    Bills
    ============================================================ */
 function upcomingBills() {
-  const today = new Date(); today.setHours(0,0,0,0);
+  // Berlin-anchored "today" so the rollover happens at midnight in Justin's actual day.
+  const todayStr = today();
+  const [ty, tm, td] = todayStr.split("-").map(Number);
+  const todayDate = new Date(ty, tm - 1, td);
   return state.bills.filter(b => b.active !== false).map(b => {
-    const tDay = today.getDate();
-    let due = new Date(today.getFullYear(), today.getMonth(), b.day_of_month);
-    if (b.day_of_month < tDay) due = new Date(today.getFullYear(), today.getMonth() + 1, b.day_of_month);
+    let due = new Date(ty, tm - 1, b.day_of_month);
+    if (b.day_of_month < td) due = new Date(ty, tm, b.day_of_month);
     const dueDate = dateISO(due);
-    return { ...b, dueDate, daysUntil: Math.round((due - today) / 86400000) };
+    const paidThisCycle = b.last_paid && b.last_paid >= dateISO(new Date(ty, tm - 1, 1));
+    return { ...b, dueDate, daysUntil: Math.round((due - todayDate) / 86400000), paidThisCycle };
   });
 }
 function renderBills(root) {
   const ups = upcomingBills().sort((a, b) => a.daysUntil - b.daysUntil);
   const totalMonthly = state.bills.filter(b => b.active !== false).reduce((s, b) => s + b.amount, 0);
+  const dueWeek = ups.filter(b => !b.paidThisCycle && b.daysUntil <= 7 && b.daysUntil >= 0).reduce((s,b)=>s+b.amount,0);
+  const accName = (id) => state.accounts.find(a => a.id === id)?.name || "—";
 
   root.innerHTML = `
     <div class="row between" style="margin-bottom:12px;">
@@ -1018,21 +1127,26 @@ function renderBills(root) {
     </div>
     <div class="grid cols-3">
       <div class="card stat"><div class="label">Total monthly bills</div><div class="value">${fmtShort(totalMonthly)}</div></div>
-      <div class="card stat warn"><div class="label">Due in 7 days</div><div class="value">${fmtShort(ups.filter(b => b.daysUntil <= 7 && b.daysUntil >= 0).reduce((s,b)=>s+b.amount,0))}</div></div>
+      <div class="card stat warn"><div class="label">Due in 7 days (unpaid)</div><div class="value">${fmtShort(dueWeek)}</div></div>
       <div class="card stat"><div class="label">Active bills</div><div class="value">${state.bills.filter(b => b.active !== false).length}</div></div>
     </div>
 
     <div class="card" style="margin-top:14px;">
       <h3>Upcoming (next 30 days)</h3>
       ${ups.length ? `<table>
-        <thead><tr><th>Due</th><th>Bill</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead>
+        <thead><tr><th>Due</th><th>Bill</th><th>Account</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead>
         <tbody>${ups.map(b => `
-          <tr>
-            <td class="mono"><span class="pill ${b.daysUntil <= 3 ? "bad" : b.daysUntil <= 7 ? "warn" : ""}">${b.daysUntil === 0 ? "today" : b.daysUntil < 0 ? "passed" : "in " + b.daysUntil + "d"}</span> <span class="muted" style="font-size:12px;">${b.dueDate}</span></td>
+          <tr style="${b.paidThisCycle ? "opacity:0.5;" : ""}">
+            <td class="mono">${b.paidThisCycle ? '<span class="pill good">paid</span>' : `<span class="pill ${b.daysUntil <= 3 ? "bad" : b.daysUntil <= 7 ? "warn" : ""}">${b.daysUntil === 0 ? "today" : b.daysUntil < 0 ? "passed" : "in " + b.daysUntil + "d"}</span>`} <span class="muted" style="font-size:12px;">${b.dueDate}</span></td>
             <td>${escapeHTML(b.name)}</td>
+            <td class="muted" style="font-size:12px;">${escapeHTML(accName(b.account_id))}</td>
             <td><span class="pill">${escapeHTML(catLabel(b.category))}</span></td>
             <td class="num mono">${fmt(b.amount)}</td>
-            <td><button class="ghost" data-edit="${b.id}">edit</button><button class="ghost danger" data-del="${b.id}">×</button></td>
+            <td><div class="row" style="gap:4px;justify-content:flex-end;">
+              ${b.paidThisCycle ? `<button class="ghost" data-unpaid="${b.id}" style="font-size:11px;">unpay</button>` : `<button class="primary" data-paid="${b.id}" style="padding:4px 10px;font-size:12px;">Mark paid</button>`}
+              <button class="ghost" data-edit="${b.id}" style="font-size:12px;">edit</button>
+              <button class="ghost danger" data-del="${b.id}" style="font-size:12px;">×</button>
+            </div></td>
           </tr>`).join("")}</tbody></table>` : `<div class="muted">No bills yet.</div>`}
     </div>
 
@@ -1044,6 +1158,28 @@ function renderBills(root) {
     if (!confirm("Delete this bill?")) return;
     state.bills = state.bills.filter(x => x.id !== b.dataset.del); saveState(); render();
   });
+  root.querySelectorAll("[data-paid]").forEach(b => b.onclick = () => markBillPaid(b.dataset.paid));
+  root.querySelectorAll("[data-unpaid]").forEach(b => b.onclick = () => {
+    const bill = state.bills.find(x => x.id === b.dataset.unpaid);
+    if (bill) { bill.last_paid = null; saveState(); render(); }
+  });
+}
+function markBillPaid(billId) {
+  const bill = state.bills.find(b => b.id === billId);
+  if (!bill) return;
+  bill.last_paid = today();
+  // If the bill is linked to an account, also create a transaction for this payment.
+  if (bill.account_id) {
+    state.transactions.push({
+      id: uid(),
+      account_id: bill.account_id,
+      date: today(),
+      description: `${bill.name} (bill payment)`,
+      amount: -Math.abs(bill.amount),
+      category: bill.category
+    });
+  }
+  saveState(); toast(`${bill.name} marked paid.`); render();
 }
 function renderMiniCalendar(ups) {
   const today = new Date();
@@ -1076,10 +1212,14 @@ function billDialog(editId) {
     <h2>${editId ? "Edit" : "New"} bill</h2>
     <div class="grid cols-2" style="gap:10px;">
       <div style="grid-column:1/-1;"><label>Name</label><input id="b_name" value="${escapeHTML(b.name)}" /></div>
-      <div><label>Amount</label><input id="b_amt" type="number" step="0.01" value="${b.amount}" /></div>
-      <div><label>Day of month</label><input id="b_day" type="number" min="1" max="28" value="${b.day_of_month}" /></div>
+      <div><label>Amount</label><input id="b_amt" type="number" inputmode="decimal" step="0.01" value="${b.amount || ''}" placeholder="0.00" /></div>
+      <div><label>Day of month</label><input id="b_day" type="number" min="1" max="28" value="${b.day_of_month || ''}" placeholder="1" /></div>
       <div><label>Category</label><select id="b_cat">${state.categories.map(c => `<option value="${c.id}" ${c.id===b.category?"selected":""}>${c.label}</option>`).join("")}</select></div>
-      <div><label>Account (optional)</label><select id="b_acc"><option value="">—</option>${state.accounts.map(a => `<option value="${a.id}" ${a.id===b.account_id?"selected":""}>${escapeHTML(a.name)}</option>`).join("")}</select></div>
+      <div style="grid-column:1/-1;"><label>Pay from account</label>${
+        state.accounts.length
+          ? `<select id="b_acc"><option value="">— none —</option>${state.accounts.map(a => `<option value="${a.id}" ${a.id===b.account_id?"selected":""}>${escapeHTML(a.name)} (${a.type})</option>`).join("")}</select>`
+          : `<div class="row" style="gap:6px;"><select id="b_acc" disabled><option>No accounts yet</option></select><button class="ghost" type="button" id="b_add_acc">+ Add</button></div>`
+      }</div>
     </div>
     <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px;">
       <button class="ghost" id="b_cancel">Cancel</button>
@@ -1087,12 +1227,14 @@ function billDialog(editId) {
     </div>`;
   document.body.appendChild(dlg); dlg.showModal();
   dlg.querySelector("#b_cancel").onclick = () => dlg.close();
+  dlg.querySelector("#b_add_acc")?.addEventListener("click", () => { dlg.close(); addAccountDialog(); });
   dlg.querySelector("#b_save").onclick = () => {
     b.name = dlg.querySelector("#b_name").value.trim();
     b.amount = parseFloat(dlg.querySelector("#b_amt").value) || 0;
     b.day_of_month = parseInt(dlg.querySelector("#b_day").value) || 1;
     b.category = dlg.querySelector("#b_cat").value;
-    b.account_id = dlg.querySelector("#b_acc").value || null;
+    const accSel = dlg.querySelector("#b_acc");
+    b.account_id = (accSel && !accSel.disabled) ? (accSel.value || null) : (b.account_id || null);
     if (!editId) state.bills.push(b);
     saveState(); dlg.close(); render();
   };
@@ -1168,15 +1310,31 @@ function debtDialog(editId) {
         <option value="personal" ${d.type==="personal"?"selected":""}>Personal loan</option>
         <option value="other" ${d.type==="other"?"selected":""}>Other</option>
       </select></div>
-      <div><label>Balance</label><input id="d_bal" type="number" step="0.01" value="${d.balance}" /></div>
-      <div><label>APR %</label><input id="d_apr" type="number" step="0.01" value="${d.apr}" /></div>
-      <div><label>Minimum / mo</label><input id="d_min" type="number" step="0.01" value="${d.min_payment}" /></div>
+      <div><label>Balance</label><input id="d_bal" type="number" inputmode="decimal" step="0.01" value="${d.balance || ""}" placeholder="0.00" /></div>
+      <div><label>APR %</label><input id="d_apr" type="number" inputmode="decimal" step="0.01" value="${d.apr || ""}" placeholder="0.00" /></div>
+      <div style="grid-column:1/-1;">
+        <label>Minimum / mo</label>
+        <div class="row" style="gap:6px;">
+          <input id="d_min" type="number" inputmode="decimal" step="0.01" value="${d.min_payment || ""}" placeholder="0.00" style="flex:1;" />
+          <button class="ghost" id="d_suggest" type="button" title="Estimate the minimum based on balance and APR">Suggest</button>
+        </div>
+        <div id="d_suggest_note" class="muted" style="font-size:11px;margin-top:4px;"></div>
+      </div>
     </div>
     <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px;">
       <button class="ghost" id="d_cancel">Cancel</button>
       <button class="primary" id="d_save">Save</button>
     </div>`;
   document.body.appendChild(dlg); dlg.showModal();
+  dlg.querySelector("#d_suggest").onclick = () => {
+    const bal = parseFloat(dlg.querySelector("#d_bal").value) || 0;
+    const apr = parseFloat(dlg.querySelector("#d_apr").value) || 0;
+    // Standard credit card min payment formula: max($25, 1% of balance + 1 month of interest)
+    const monthlyInterest = bal * (apr / 100 / 12);
+    const suggested = Math.max(25, bal * 0.01 + monthlyInterest);
+    dlg.querySelector("#d_min").value = suggested.toFixed(2);
+    dlg.querySelector("#d_suggest_note").textContent = `Estimated using the common credit-card formula (1% of balance + monthly interest, floor $25). Real bank minimums vary — check your statement.`;
+  };
   dlg.querySelector("#d_cancel").onclick = () => dlg.close();
   dlg.querySelector("#d_save").onclick = () => {
     d.name = dlg.querySelector("#d_name").value.trim();
@@ -1233,7 +1391,7 @@ function sortByStrategy(debts, strategy) {
    Budget
    ============================================================ */
 function renderBudget(root) {
-  const month = currentMonth();
+  const month = effectiveMonth();
   const txns = state.transactions.filter(t => monthKey(t.date) === month && !t.hidden);
   const income = state.settings.monthly_income;
   const fixedActual = sumCat(txns, c => c.kind === "fixed");
@@ -1268,7 +1426,13 @@ function renderBudget(root) {
   }
 
   root.innerHTML = `
-    <h1>Budget · ${month}</h1>
+    <div class="row between" style="margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+      <h1 style="margin:0;">Budget</h1>
+      <div class="row" style="gap:6px;align-items:center;">
+        <span class="muted" style="font-size:12px;">Viewing:</span>
+        ${monthPicker("budget_month")}
+      </div>
+    </div>
     <div class="grid cols-4">
       <div class="card stat ${income > 0 ? "good" : ""}"><div class="label">Income</div><div class="value">${fmtShort(income)}</div></div>
       <div class="card stat"><div class="label">Allocated</div><div class="value">${fmtShort(allocated)}</div><div class="sub">${income ? Math.round(allocated/income*100) : 0}% of income</div></div>
@@ -1295,6 +1459,8 @@ function renderBudget(root) {
       </ul>
     </div>
   `;
+  const mp = root.querySelector("#budget_month");
+  if (mp) mp.onchange = () => { viewMonth = mp.value === currentMonth() ? "" : mp.value; render(); };
 }
 function sumCat(txns, pred) {
   const catIds = state.categories.filter(pred).map(c => c.id);
@@ -1311,42 +1477,51 @@ function renderSettings(root) {
     <div class="card">
       <h3>Income & goals</h3>
       <div class="grid cols-2" style="gap:10px;">
-        <div><label>Monthly take-home pay</label><input id="s_income" type="number" step="50" value="${state.settings.monthly_income}" /></div>
-        <div><label>Payday (day of month)</label><input id="s_payday" type="number" min="1" max="28" value="${state.settings.income_day}" /></div>
-        <div><label>Personal-training budget / mo</label><input id="s_train" type="number" step="10" value="${state.settings.training_budget}" /></div>
-        <div><label>Eating-plan budget / mo</label><input id="s_food" type="number" step="10" value="${state.settings.food_budget}" /></div>
+        <div><label>Monthly take-home pay</label><input id="s_income" type="number" inputmode="decimal" step="50" value="${state.settings.monthly_income || ''}" placeholder="0" /></div>
+        <div><label>Payday (day of month)</label><input id="s_payday" type="number" min="1" max="28" value="${state.settings.income_day || ''}" placeholder="15" /></div>
+        <div><label>Personal-training budget / mo</label><input id="s_train" type="number" inputmode="decimal" step="10" value="${state.settings.training_budget || ''}" placeholder="0" /></div>
+        <div><label>Eating-plan budget / mo</label><input id="s_food" type="number" inputmode="decimal" step="10" value="${state.settings.food_budget || ''}" placeholder="0" /></div>
         <div><label>Payoff strategy</label><select id="s_strat">
           <option value="avalanche" ${state.settings.payoff_strategy==="avalanche"?"selected":""}>Avalanche</option>
           <option value="snowball" ${state.settings.payoff_strategy==="snowball"?"selected":""}>Snowball</option>
         </select></div>
-        <div><label>Extra toward debt / mo</label><input id="s_extra" type="number" step="25" value="${state.settings.extra_debt_payment}" /></div>
+        <div><label>Extra toward debt / mo</label><input id="s_extra" type="number" inputmode="decimal" step="25" value="${state.settings.extra_debt_payment || ''}" placeholder="0" /></div>
       </div>
       <div class="row" style="justify-content:flex-end;margin-top:10px;"><button class="primary" id="s_save">Save</button></div>
     </div>
 
     <div class="card" style="margin-top:14px;">
-      <h3>Accounts</h3>
+      <div class="row between" style="margin-bottom:8px;">
+        <h3 style="margin:0;">Accounts</h3>
+        <button class="primary" id="add_acc">+ Add account</button>
+      </div>
+      <p class="muted" style="font-size:13px;margin:0 0 8px;">Add each checking, savings, and credit card you want to track. Bills can be linked to an account to show which one funds them.</p>
       ${state.accounts.length ? `<table>
         <thead><tr><th>Name</th><th>Type</th><th class="num">Transactions</th><th></th></tr></thead>
         <tbody>${state.accounts.map(a => `
-          <tr><td>${escapeHTML(a.name)}</td>
-              <td><select data-acc-type="${a.id}"><option value="bank" ${a.type==="bank"?"selected":""}>Bank</option><option value="credit" ${a.type==="credit"?"selected":""}>Credit card</option></select></td>
+          <tr><td><input data-acc-name="${a.id}" value="${escapeHTML(a.name)}" style="background:transparent;border:none;padding:4px;width:100%;" /></td>
+              <td><select data-acc-type="${a.id}" style="width:auto;font-size:13px;">
+                <option value="checking" ${a.type==="checking"?"selected":""}>Checking</option>
+                <option value="savings" ${a.type==="savings"?"selected":""}>Savings</option>
+                <option value="bank" ${a.type==="bank"?"selected":""}>Bank</option>
+                <option value="credit" ${a.type==="credit"?"selected":""}>Credit card</option>
+              </select></td>
               <td class="num mono">${state.transactions.filter(t => t.account_id === a.id).length}</td>
               <td><button class="ghost danger" data-acc-del="${a.id}">delete</button></td>
-          </tr>`).join("")}</tbody></table>` : `<div class="muted">No accounts yet — import a CSV to create one.</div>`}
+          </tr>`).join("")}</tbody></table>` : `<div class="muted">No accounts yet — tap "+ Add account" or import a CSV.</div>`}
     </div>
 
     <div class="card" style="margin-top:14px;">
       <h3>Categorization rules</h3>
       <p class="muted" style="font-size:13px;">If a transaction description contains the text on the left, it gets the category on the right. Edit, delete, or add rules.</p>
       <div id="rule_list" style="max-height:340px;overflow:auto;"></div>
-      <div class="row" style="gap:6px;margin-top:10px;">
-        <input id="r_match" placeholder="match text (e.g. shell)" style="flex:1;" />
-        <select id="r_cat" style="width:auto;">${state.categories.map(c => `<option value="${c.id}">${c.label}</option>`).join("")}</select>
+      <div class="row wrap" style="gap:6px;margin-top:10px;">
+        <input id="r_match" placeholder="match text (e.g. shell)" style="flex:1;min-width:160px;" />
+        <select id="r_cat" style="flex:1;min-width:140px;">${state.categories.map(c => `<option value="${c.id}">${c.label}</option>`).join("")}</select>
         <button id="r_add">Add rule</button>
       </div>
-      <div class="row" style="margin-top:10px;gap:8px;">
-        <button id="r_recategorize">Re-run rules on all uncategorized</button>
+      <div class="row wrap" style="margin-top:10px;gap:8px;">
+        <button id="r_recategorize">Re-run rules on uncategorized</button>
         <button id="r_recategorize_all" class="danger">Re-run on ALL transactions</button>
       </div>
     </div>
@@ -1387,9 +1562,15 @@ function renderSettings(root) {
     saveState(); toast("Saved."); render();
   };
 
+  root.querySelector("#add_acc")?.addEventListener("click", () => addAccountDialog());
+
   root.querySelectorAll("[data-acc-type]").forEach(s => s.onchange = () => {
     const a = state.accounts.find(x => x.id === s.dataset.accType);
     if (a) { a.type = s.value; saveState(); }
+  });
+  root.querySelectorAll("[data-acc-name]").forEach(el => el.onchange = () => {
+    const a = state.accounts.find(x => x.id === el.dataset.accName);
+    if (a) { a.name = el.value.trim() || a.name; saveState(); }
   });
   root.querySelectorAll("[data-acc-del]").forEach(b => b.onclick = () => {
     const id = b.dataset.accDel;
@@ -1402,9 +1583,9 @@ function renderSettings(root) {
 
   function renderRules() {
     root.querySelector("#rule_list").innerHTML = state.rules.map((r, i) => `
-      <div class="row" style="gap:6px;margin:4px 0;font-size:13px;">
-        <input value="${escapeHTML(r.match)}" data-rule-match="${i}" style="flex:1;" />
-        <select data-rule-cat="${i}" style="width:auto;">${state.categories.map(c => `<option value="${c.id}" ${c.id===r.cat?"selected":""}>${c.label}</option>`).join("")}</select>
+      <div class="row wrap" style="gap:6px;margin:4px 0;font-size:13px;">
+        <input value="${escapeHTML(r.match)}" data-rule-match="${i}" style="flex:1;min-width:140px;" />
+        <select data-rule-cat="${i}" style="flex:1;min-width:130px;">${state.categories.map(c => `<option value="${c.id}" ${c.id===r.cat?"selected":""}>${c.label}</option>`).join("")}</select>
         <button class="ghost danger" data-rule-del="${i}" style="padding:4px 8px;">×</button>
       </div>`).join("");
     root.querySelectorAll("[data-rule-match]").forEach(el => el.onchange = () => { state.rules[+el.dataset.ruleMatch].match = el.value; saveState(); });
