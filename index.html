@@ -180,6 +180,24 @@
   .empty { text-align: center; padding: 40px 20px; color: var(--text-dim); }
   .empty h3 { color: var(--text-dim); margin-bottom: 8px; }
 
+  .debt-list { display: flex; flex-direction: column; gap: 8px; }
+  .debt-row {
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 12px; border-radius: 8px;
+    background: var(--bg); border: 1px solid var(--border);
+  }
+  .debt-row.attack { background: var(--accent-bg); border-color: var(--accent-border); }
+  .debt-row-head {
+    display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+  }
+  .debt-rank { min-width: 56px; }
+  .debt-row-meta {
+    display: flex; gap: 14px; align-items: center;
+    font-size: 13px; flex-wrap: wrap; justify-content: space-between;
+    padding-top: 6px; border-top: 1px solid var(--border);
+  }
+  .debt-row-meta > div:last-child { margin-left: auto; }
+
   .calendar-day {
     background: var(--bg-2); border: 1px solid var(--border);
     padding: 8px; border-radius: 6px; min-height: 60px; font-size: 12px;
@@ -1268,18 +1286,31 @@ function renderDebt(root) {
 
     <div class="card" style="margin-top:14px;">
       <h3>Debts (${state.settings.payoff_strategy})</h3>
-      ${debts.length ? `<table>
-        <thead><tr><th>#</th><th>Name</th><th>Type</th><th class="num">Balance</th><th class="num">APR</th><th class="num">Min/mo</th><th></th></tr></thead>
-        <tbody>${plan.order.map((d, i) => `
-          <tr ${i === 0 ? `style="background:var(--accent-bg);"` : ""}>
-            <td>${i === 0 ? `<span class="pill" style="color:var(--accent);border-color:var(--accent-border);">attack</span>` : i + 1}</td>
-            <td>${escapeHTML(d.name)}</td>
-            <td class="muted" style="font-size:12px;">${({cc:"Credit card",car:"Car loan",personal:"Personal loan",other:"Other"})[d.type]||d.type}</td>
-            <td class="num mono">${fmt(d.balance)}</td>
-            <td class="num mono">${d.apr.toFixed(2)}%</td>
-            <td class="num mono">${fmt(d.min_payment)}</td>
-            <td><button class="ghost" data-edit="${d.id}">edit</button><button class="ghost danger" data-del="${d.id}">×</button></td>
-          </tr>`).join("")}</tbody></table>` : `<div class="muted">No debts entered.</div>`}
+      ${debts.length ? `
+        <div class="debt-list">${plan.order.map((d, i) => {
+          const typeLabel = ({cc:"Credit card",car:"Car loan",personal:"Personal loan",other:"Other"})[d.type] || d.type;
+          const isAttack = i === 0;
+          return `
+            <div class="debt-row ${isAttack ? "attack" : ""}" data-debt="${d.id}">
+              <div class="debt-row-head">
+                <div class="debt-rank">${isAttack ? `<span class="pill" style="color:var(--accent);border-color:var(--accent-border);background:var(--accent-bg);">attack</span>` : `<span class="muted mono">#${i + 1}</span>`}</div>
+                <div class="debt-name">
+                  <div style="color:var(--text-h);font-size:15px;line-height:1.25;">${escapeHTML(d.name)}</div>
+                  <div class="muted" style="font-size:11px;">${typeLabel}</div>
+                </div>
+                <div class="debt-balance mono" style="color:var(--text-h);font-size:18px;">${fmt(d.balance)}</div>
+              </div>
+              <div class="debt-row-meta">
+                <div><span class="muted">APR</span> <span class="mono">${d.apr.toFixed(2)}%</span></div>
+                <div><span class="muted">Min/mo</span> <span class="mono">${fmt(d.min_payment)}</span></div>
+                <div class="row" style="gap:4px;">
+                  <button class="ghost" data-edit="${d.id}" style="padding:4px 8px;font-size:12px;">edit</button>
+                  <button class="ghost danger" data-del="${d.id}" style="padding:4px 8px;font-size:12px;">×</button>
+                </div>
+              </div>
+            </div>`;
+        }).join("")}</div>
+      ` : `<div class="muted">No debts entered.</div>`}
     </div>
 
     <div class="card" style="margin-top:14px;">
@@ -1352,9 +1383,10 @@ function debtDialog(editId) {
 
 function simulatePayoff(debts, strategy, extra) {
   if (!debts.length) return { months: 0, totalInterest: 0, timeline: [], order: [] };
-  // Clone state
+  // Capture the payoff order using the ORIGINAL debt objects so callers can show real balances.
+  // The simulation mutates a separate cloned array below so it doesn't zero out the originals.
+  const order = sortByStrategy(debts, strategy);
   let bs = debts.map(d => ({ ...d }));
-  const order = sortByStrategy(bs, strategy);
   let month = 0; let totalInterest = 0;
   const timeline = [];
   const start = new Date(); start.setDate(1);
