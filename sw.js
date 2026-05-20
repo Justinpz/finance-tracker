@@ -1,4 +1,4 @@
-const CACHE = "finances-v1";
+const CACHE = "finances-v2-green";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

@@ -3,31 +3,33 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#16171d" />
+<meta name="theme-color" content="#0f1612" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="apple-mobile-web-app-title" content="Finances" />
 <link rel="manifest" href="manifest.webmanifest" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2316171d'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-family='system-ui' fill='%23c084fc'%3E%24%3C/text%3E%3C/svg%3E" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23101713'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='18' font-family='system-ui' fill='%234ade80'%3E%24%3C/text%3E%3C/svg%3E" />
 <title>Finances</title>
 <style>
   :root {
-    --bg: #16171d;
-    --bg-2: #1c1d24;
-    --bg-3: #23242c;
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --text-dim: #6b7280;
-    --border: #2e303a;
-    --border-strong: #3a3d49;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.12);
-    --accent-border: rgba(192, 132, 252, 0.45);
-    --good: #86efac;
+    /* Money green theme. Background is a very dark sage so the green accent
+       feels native instead of pasted onto a neutral grey. */
+    --bg: #0f1612;
+    --bg-2: #151d18;
+    --bg-3: #1c2620;
+    --text: #9ab2a3;
+    --text-h: #ecfdf5;
+    --text-dim: #6b7d72;
+    --border: #253029;
+    --border-strong: #324138;
+    --accent: #4ade80;                          /* primary green */
+    --accent-bg: rgba(74, 222, 128, 0.12);
+    --accent-border: rgba(74, 222, 128, 0.45);
+    --good: #86efac;                            /* mint — success states */
     --good-bg: rgba(134, 239, 172, 0.08);
-    --warn: #fbbf24;
+    --warn: #fbbf24;                            /* amber stays for caution */
     --warn-bg: rgba(251, 191, 36, 0.08);
-    --bad: #f87171;
+    --bad: #f87171;                             /* red stays for danger / overspend */
     --bad-bg: rgba(248, 113, 113, 0.08);
     --sans: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
